@@ -4,39 +4,69 @@
 [![rank](https://make.fun/badge/rubiks-cube-solver-01-run-20261129/mokoooo/makefun-rubiks-cube-solver-01-run-20261129/rank.svg)](https://make.fun/bounty/rubiks-cube-solver-01-run-20261129/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=rubiks-cube-solver-01-run-20261129)
 [![reward](https://make.fun/badge/rubiks-cube-solver-01-run-20261129/mokoooo/makefun-rubiks-cube-solver-01-run-20261129/reward.svg)](https://make.fun/bounty/rubiks-cube-solver-01-run-20261129?utm_source=github&utm_medium=readme&utm_campaign=rubiks-cube-solver-01-run-20261129)
 
-Solves each scrambled 3x3x3 cube as short as the node budget allows (aiming for
-well under the 22-move first-solution length of the house baseline), inside one
-60-second wall budget for the whole set of 10 cubes, deterministically.
+Solves scrambled 3×3×3 cubes with a deterministic two-phase search. Each cube
+gets the same allowance of 13,000,000 visited search nodes.
 
 ## How it works
 
-Kociemba's two-phase algorithm, implemented from scratch in `solver.mjs`:
+The solver derives all face turns from 3D cubie positions and sticker normals.
+It builds the coordinate move tables and the paired breadth-first pruning
+tables at startup. Phase 1 uses slice membership paired with corner twist and
+edge flip. Phase 2 pairs slice permutation with corner and UD-edge permutation.
 
-- The cube is a cubie model (corner/edge permutation and orientation).
-- All six face turns are **derived at startup from 3D geometry**: cubie positions
-  and sticker normals are rotated by rotation matrices, and the corner-twist and
-  edge-flip changes follow from the rotated normals. No move table is copied
-  from anywhere.
-- Phase 1 coordinates are twist (3^7), flip (2^11) and UD-slice (C(12,4)); phase 2
-  coordinates are corner permutation (8!), UD-edge permutation (8!) and slice
-  permutation (4!). All pruning tables (including the combined slice+twist and
-  slice+flip tables) are generated at startup by breadth-first search.
-- Search is Kociemba's two-phase search: the outer loop iterates the phase-1
-  depth, phase 2 is tried only at goal states at exactly that depth with its own
-  depth increasing from its heuristic lower bound, and the best solution found so
-  far is kept while the node budget remains. It is budgeted by **node count
-  only** — never the wall clock, never randomness — so two runs write identical
-  bytes. Per cube the allowance is 10,000,000 nodes (about 1 second per cube on
-  one CPU here, ~10 seconds for the whole set).
+- The search finds an initial solution by deepening the total-length bound
+  from the phase-2 lower bound at a subgroup candidate. Every candidate then
+  shares a target one move below the shortest solution found so far.
+  A bounded phase-2 traversal lowers that target immediately on improvement,
+  and later candidates inherit the lower target.
+- The search interleaves all three phase-1 axes and both cube directions. It
+  also tries starting states with a side quarter turn applied on the left.
+  Appending that turn recovers a solution to the original state. These roots
+  spend one move from the same total-length bound, and the final move count
+  includes any merge or cancellation with the appended turn.
+- At the phase junction, a subgroup turn at the end of a prefix can move into
+  the suffix. The remaining prefix endings are side quarter turns. A same-face
+  phase-2 half turn combines with one of these into the opposite quarter turn,
+  which the prefix search already visits at the same depth. This keeps the
+  shortened representative in the search.
+- Phase 1 intersects precomputed move masks with the legal next moves before
+  visiting children. It reconstructs corner and edge permutations only at
+  subgroup candidates, reusing any shared prefix. Packed permutation ranking
+  and typed-array queues keep startup costs low. Search choices and cutoffs
+  depend only on the cube and the node allowance.
 
 ## Files
 
-- `main.ts` — I/O: reads `/input/<id>/cube.txt`, writes `/output/<id>/solution.txt`
-  (env vars `MAKEFUN_INPUT_DIR` / `MAKEFUN_OUTPUT_DIR` override the directories).
-- `solver.mjs` — the solver. Plain JavaScript, Node standard library only.
+- `main.ts` reads `/input/<id>/cube.txt` and writes `/output/<id>/solution.txt`.
+  Set `MAKEFUN_INPUT_DIR` and `MAKEFUN_OUTPUT_DIR` to override those directories.
+- `solver.mjs` implements the solver in plain JavaScript with no dependencies.
 
 ## Run locally
 
+```sh
+MAKEFUN_INPUT_DIR=../bench/sets/practice/input MAKEFUN_OUTPUT_DIR=out node main.ts
 ```
-MAKEFUN_INPUT_DIR=<kit>/practice/input MAKEFUN_OUTPUT_DIR=out node main.ts
-```
+
+## Bench comparison
+
+The harness ran twice per set with each run pinned to one logical CPU. Wall
+times include startup and I/O and show the slower of the two runs. The baseline
+was rerun for timing because its archived score log lacked wall measurements.
+The available local runtime was Node 24.22.1. Node 22 verification remains
+outstanding.
+
+| Set | Current score | Current avg moves | Current worst wall | Revised score | Revised avg moves | Revised worst wall |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Practice | 653,831 | 19.7 | 14.24 s | 774,889 | 17.5 | 13.68 s |
+| s1 | 656,599 | 19.5 | 9.86 s | 767,933 | 17.4 | 14.41 s |
+| s2 | 660,940 | 19.9 | 9.64 s | 781,260 | 17.7 | 17.56 s |
+| s3 | 693,819 | 19.2 | 13.23 s | 744,885 | 18.3 | 19.62 s |
+| s4 | 668,147 | 19.7 | 11.28 s | 810,485 | 17.2 | 11.04 s |
+| s5 | 684,536 | 19.5 | 14.09 s | 806,445 | 17.4 | 10.41 s |
+| s6 | 661,535 | 20.1 | 11.32 s | 747,413 | 18.5 | 10.65 s |
+| Overall | 668,486 | 19.66 | 14.24 s | 776,187 | 17.71 | 19.62 s |
+
+The overall scores are the harness's integer means. Both entries produced
+byte-identical outputs across repeats on every set. The independent scorer
+replayed all 70 revised solutions successfully. Peak child RSS for the revised
+bench was about 122 MiB.

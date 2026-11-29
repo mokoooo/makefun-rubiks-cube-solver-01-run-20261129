@@ -9,9 +9,8 @@ import { MOVE_NAMES, solveCube } from './solver.mjs';
 
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
-// Fixed node allowance per cube; the whole set of 10 stays well inside the 60 s
-// wall on one CPU because the search is node-counted, never clock-cut.
-const NODES_PER_CUBE = 10000000;
+// Give every cube the same expanded-node allowance across all search roots.
+const NODES_PER_CUBE = 13_000_000;
 for (const id of readdirSync(I).sort()) {
   try {
     const facelets = readFileSync(join(I, id, 'cube.txt'), 'utf8').trim();
