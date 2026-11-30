@@ -583,6 +583,78 @@ const cornerPrun = bfsPrune(40320, cpMove2, 10, 0);
 const edgePrun = bfsPrune(40320, epMove2, 10, 0);
 const slicePermPrun = bfsPrune(24, spMove2, 10, 0);
 
+// Generate approximate membership sets for the phase-1 states that can
+// reach the subgroup within each depth. A collision can admit an extra state
+// but can never reject a reachable one. The smaller sets tighten shallow
+// root bounds. Only the depth-seven set is queried inside the DFS.
+const NEAR_DEPTH = 7;
+const PHASE1_SLICE_STRIDE = 2187 * 2048;
+
+// Zero is reserved for an empty bucket in the BFS's visited set.
+function phase1StateKey(sl, tw, fl) {
+  return sl * PHASE1_SLICE_STRIDE + tw * 2048 + fl + 1;
+}
+
+function phase1StateHash(key) {
+  return key ^ (key >>> 16);
+}
+
+function buildPhase1Reachability() {
+  const reachable = [5, 7, 10, 13, 17, 20, 24, 26]
+    .map((bits) => new Uint32Array(1 << (bits - 5)));
+  const keys = new Uint32Array(1 << 21);
+  // Only states in layers 0 through 6 need to be expanded.
+  const queue = new Uint32Array(keys.length);
+  let end = 0;
+
+  function enqueue(key, hash) {
+    const mask = keys.length - 1;
+    let slot = hash & mask;
+    while (keys[slot] !== 0) {
+      if (keys[slot] === key) return false;
+      slot = (slot + 1) & mask;
+    }
+    keys[slot] = key;
+    queue[end++] = key;
+    return true;
+  }
+
+  function mark(hash, depth) {
+    for (let d = depth; d <= NEAR_DEPTH; d++) {
+      const layer = reachable[d];
+      layer[(hash >>> 5) & (layer.length - 1)] |= 1 << (hash & 31);
+    }
+  }
+
+  const solved = phase1StateKey(SOLVED_SLICE, 0, 0);
+  enqueue(solved, phase1StateHash(solved));
+  mark(phase1StateHash(solved), 0);
+
+  for (let head = 0, depth = 1; depth <= NEAR_DEPTH; depth++) {
+    const layerEnd = end;
+    for (; head < layerEnd; head++) {
+      const state = queue[head] - 1;
+      const sliceRow = Math.floor(state / PHASE1_SLICE_STRIDE) * ALL_MOVES;
+      const twistRow = ((state >>> 11) % 2187) * ALL_MOVES;
+      const flipRow = (state & 2047) * ALL_MOVES;
+      for (let move = 0; move < ALL_MOVES; move++) {
+        const key = phase1StateKey(sliceMove[sliceRow + move],
+          twistMove[twistRow + move], flipMove[flipRow + move]);
+        const hash = phase1StateHash(key);
+        if (depth === NEAR_DEPTH || enqueue(key, hash)) mark(hash, depth);
+      }
+    }
+  }
+
+  return reachable;
+}
+
+const phase1Reachable = buildPhase1Reachability();
+
+function phase1CanReach(layer, hash) {
+  return (layer[(hash >>> 5) & (layer.length - 1)] & (1 << (hash & 31))) !== 0;
+}
+
 // Combined phase-2 pruning tables (slice permutation x corner / UD-edge
 // permutation): the strong phase-2 heuristic. A failed phase-2 attempt is far
 // cheaper with these than with the three single coordinates alone.
@@ -748,6 +820,17 @@ class Search {
     const twistRow = tw * ALL_MOVES;
     const flipRow = fl * ALL_MOVES;
     const sliceRow = sl * ALL_MOVES;
+    // Apply the reverse-BFS filter when a child has seven turns left.
+    if (togo === NEAR_DEPTH + 1) {
+      const reachable = phase1Reachable[NEAR_DEPTH];
+      for (let candidates = moves; candidates !== 0; candidates &= candidates - 1) {
+        const bit = candidates & -candidates;
+        const move = 31 - Math.clz32(bit);
+        const key = phase1StateKey(sliceMove[sliceRow + move],
+          twistMove[twistRow + move], flipMove[flipRow + move]);
+        if (!phase1CanReach(reachable, phase1StateHash(key))) moves ^= bit;
+      }
+    }
     while (moves !== 0) {
       const bit = moves & -moves;
       moves ^= bit;
@@ -793,7 +876,9 @@ export function solveCube(facelets, allowance) {
         const tw = twistCoord(root.co);
         const fl = flipCoord(root.eo);
         const sl = sliceCoord(root.ep);
-        const bound = Math.max(sliceTwistPrun[sl * 2187 + tw], sliceFlipPrun[sl * 2048 + fl]);
+        let bound = Math.max(sliceTwistPrun[sl * 2187 + tw], sliceFlipPrun[sl * 2048 + fl]);
+        const hash = phase1StateHash(phase1StateKey(sl, tw, fl));
+        while (bound <= NEAR_DEPTH && !phase1CanReach(phase1Reachable[bound], hash)) bound++;
         const tailCost = Number(tail !== NO_MOVE);
         roots.push({ state: root, tw, fl, sl, bound, moveBack, inverted, tail, tailCost,
           delay: 2 * tailCost });
