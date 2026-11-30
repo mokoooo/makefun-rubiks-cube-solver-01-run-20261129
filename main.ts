@@ -10,7 +10,7 @@ import { MOVE_NAMES, solveCube } from './solver.mjs';
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 // Give every cube the same expanded-node allowance across all search roots.
-const NODES_PER_CUBE = 13_000_000;
+const NODES_PER_CUBE = 10_000_000;
 for (const id of readdirSync(I).sort()) {
   try {
     const facelets = readFileSync(join(I, id, 'cube.txt'), 'utf8').trim();

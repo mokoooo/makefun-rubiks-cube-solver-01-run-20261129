@@ -5,7 +5,7 @@
 [![reward](https://make.fun/badge/rubiks-cube-solver-01-run-20261129/mokoooo/makefun-rubiks-cube-solver-01-run-20261129/reward.svg)](https://make.fun/bounty/rubiks-cube-solver-01-run-20261129?utm_source=github&utm_medium=readme&utm_campaign=rubiks-cube-solver-01-run-20261129)
 
 Solves scrambled 3×3×3 cubes with a deterministic two-phase search. Each cube
-gets the same allowance of 13,000,000 visited search nodes.
+gets the same allowance of 10,000,000 visited search nodes.
 
 ## How it works
 
@@ -53,7 +53,70 @@ edge flip. Phase 2 pairs slice permutation with corner and UD-edge permutation.
 MAKEFUN_INPUT_DIR=../../bench/sets/practice/input MAKEFUN_OUTPUT_DIR=out node main.ts
 ```
 
-## Bench comparison
+## Round 4 benchmark
+
+Round 4 adds a third phase-1 pruning table — twist × flip — and lowers the
+per-cube allowance to 10,000,000 nodes so the stronger per-node pruning fits
+the same wall-clock envelope. The pair table is built at startup by BFS over
+the 2187×2048 twist/flip coordinate pair (≈4.5 MB). It is used three ways:
+
+- the root bound is the max of the three pair distances;
+- a phase-1 node is entered only if its twist × flip distance fits the
+  remaining turns;
+- before descending, a child is checked against the table only when the
+  parent's distance leaves fewer than two spare turns (with two spare turns
+  every child provably fits, so the lookup is skipped). This keeps the extra
+  per-node cost small.
+
+### How it was reached (A/B record)
+
+All trials used the kit scorer; determinism was byte-identical in every run.
+
+| Trial | Mean (practice + s1–s6) | Worst-set CPU | Verdict |
+| --- | ---: | ---: | --- |
+| Round 3 solver at 26M nodes | 796,219 | ≈41.9 s | over the 30 s safety cap |
+| Round 3 solver at 20M nodes | 793,674 | ≈31.0 s | over the cap |
+| Round 3 solver at 17M nodes | 786,383 | ≈26.0 s | practice tied round 3 |
+| Twist × flip exact checks at 13M | 796,219 | 35.41 s (practice, isolated) | over the cap |
+| Twist × flip mask arrays at 13M | (same outputs) | 33.48 s (practice, isolated) | over the cap |
+| Reachability filter at depth 8 | 781,467 | startup 9.86 s alone | regressed 4 sets |
+| Root-bound-only twist × flip at 13M | 783,788 | ≈21 s | no change on any set |
+| Per-candidate optimal phase 2 at 13M | — | ≈21 s | no change on the sets measured |
+| **Twist × flip exact checks at 10M (final)** | **795,406** | **27.01 s** | **kept** |
+
+### Final comparison
+
+Two runs per set with the kit scorer on one pinned CPU; outputs byte-identical
+across repeats on every set. CPU/RSS are isolated single pinned runs (child
+CPU time / peak RSS). Fresh unseen sets u3/u4 were drawn with the kit
+generator after development; both solvers scored identically there
+(797,874 mean), so the gain is concentrated in the harder drawn sets and is
+not an overfit artifact.
+
+| Set | Round 3 score | Round 4 score | Δ | Round 4 moves | Round 4 CPU | Round 4 peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| practice | 779,124 | 823,193 | +44,069 | 167 | 24.62 s | 148.4 MiB |
+| s1 | 781,449 | 789,888 | +8,439 | 171 | 23.33 s | 148.6 MiB |
+| s2 | 787,738 | 787,738 | 0 | 176 | 23.59 s | 148.7 MiB |
+| s3 | 768,334 | 773,195 | +4,861 | 178 | 24.97 s | 148.4 MiB |
+| s4 | 810,485 | 824,618 | +14,133 | 170 | 22.76 s | 148.6 MiB |
+| s5 | 806,445 | 806,445 | 0 | 174 | 23.69 s | 148.9 MiB |
+| s6 | 752,944 | 762,766 | +9,822 | 182 | 27.01 s | 148.8 MiB |
+| s7 | 836,140 | 836,140 | 0 | 165 | 26.12 s | 148.6 MiB |
+| s8 | 819,914 | 831,924 | +12,010 | 172 | 24.41 s | 149.9 MiB |
+| u3 (unseen) | 800,873 | 800,873 | 0 | 171 | — | — |
+| u4 (unseen) | 794,876 | 794,876 | 0 | 178 | — | — |
+
+Mean over practice + s1–s6 rose from **783,788 to 795,406** (+11,618), with
+no regression on any set. Worst-set CPU is 27.01 s of the 60 s limit.
+
+```sh
+bash bench/bench.sh "$PWD/improve/entry-solver3" r4final
+bash bench/bench.sh "$PWD/improve/entry-solver3" r4finalx s7 s8
+```
+
+
+## Round 3 benchmark
 
 The harness ran each set twice with the 13,000,000-node allowance per cube.
 The kit scorer evaluated the first run, and the harness compared both outputs.

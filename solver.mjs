@@ -553,7 +553,7 @@ const twistPrun = bfsPrune(2187, twistMove, 18, 0);
 const flipPrun = bfsPrune(2048, flipMove, 18, 0);
 const slicePrun = bfsPrune(495, sliceMove, 18, SOLVED_SLICE);
 
-// Combined slice+twist and slice+flip tables (the strong phase-1 heuristic).
+// Combined coordinate tables for phase-1 and phase-2 pruning.
 function bfsPair(firstMove, secondMove, numMoves, secondSize, root) {
   const size = firstMove.length / numMoves * secondSize;
   const pruning = new Int8Array(size).fill(-1);
@@ -578,6 +578,7 @@ function bfsPair(firstMove, secondMove, numMoves, secondSize, root) {
 
 const sliceTwistPrun = bfsPair(sliceMove, twistMove, ALL_MOVES, 2187, SOLVED_SLICE * 2187);
 const sliceFlipPrun = bfsPair(sliceMove, flipMove, ALL_MOVES, 2048, SOLVED_SLICE * 2048);
+const twistFlipPrun = bfsPair(twistMove, flipMove, ALL_MOVES, 2048, 0);
 
 const cornerPrun = bfsPrune(40320, cpMove2, 10, 0);
 const edgePrun = bfsPrune(40320, epMove2, 10, 0);
@@ -797,6 +798,8 @@ class Search {
     if (this.remaining === 0) throw ABORT;
     this.remaining--;
     if (depth + togo + this.tailCost >= this.bestLength) return;
+    const twistFlipBound = twistFlipPrun[tw * 2048 + fl];
+    if (twistFlipBound > togo) return;
     if (togo === 0) {
       this.startPhase2(depth, last);
       return;
@@ -831,13 +834,19 @@ class Search {
         if (!phase1CanReach(reachable, phase1StateHash(key))) moves ^= bit;
       }
     }
+    // A turn can increase the bound by at most one. With two spare turns,
+    // every child fits within the one-fewer turn available to it.
+    const childTogo = togo - 1;
+    const checkTwistFlip = twistFlipBound >= childTogo;
     while (moves !== 0) {
       const bit = moves & -moves;
       moves ^= bit;
       const move = 31 - Math.clz32(bit);
+      const nextTwist = twistMove[twistRow + move];
+      const nextFlip = flipMove[flipRow + move];
+      if (checkTwistFlip && twistFlipPrun[nextTwist * 2048 + nextFlip] > childTogo) continue;
       this.path[depth] = move;
-      this.phase1(depth + 1, togo - 1, twistMove[twistRow + move],
-        flipMove[flipRow + move], sliceMove[sliceRow + move], move);
+      this.phase1(depth + 1, childTogo, nextTwist, nextFlip, sliceMove[sliceRow + move], move);
     }
   }
 
@@ -876,7 +885,8 @@ export function solveCube(facelets, allowance) {
         const tw = twistCoord(root.co);
         const fl = flipCoord(root.eo);
         const sl = sliceCoord(root.ep);
-        let bound = Math.max(sliceTwistPrun[sl * 2187 + tw], sliceFlipPrun[sl * 2048 + fl]);
+        let bound = Math.max(sliceTwistPrun[sl * 2187 + tw], sliceFlipPrun[sl * 2048 + fl],
+          twistFlipPrun[tw * 2048 + fl]);
         const hash = phase1StateHash(phase1StateKey(sl, tw, fl));
         while (bound <= NEAR_DEPTH && !phase1CanReach(phase1Reachable[bound], hash)) bound++;
         const tailCost = Number(tail !== NO_MOVE);
